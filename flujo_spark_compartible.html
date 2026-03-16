@@ -1,0 +1,374 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>SPARK — Flujo de Clasificación de Correos</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/react/18.3.1/umd/react.production.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/react-dom/18.3.1/umd/react-dom.production.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/babel-standalone/7.26.9/babel.min.js"></script>
+<link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+  *{margin:0;padding:0;box-sizing:border-box}
+  body{font-family:'DM Sans',-apple-system,sans-serif;background:#FAFAF9;-webkit-font-smoothing:antialiased}
+  #root{min-height:100vh}
+</style>
+</head>
+<body>
+<div id="root"></div>
+<script type="text/babel">
+const {useState,useRef,useEffect} = React;
+
+const uid = () => "id-" + Math.random().toString(36).substr(2, 9);
+
+const initFilters = [
+  { id:"f1", label:"Congreso", pattern:"@senado.gov.co" },
+  { id:"f2", label:"Google Drive", pattern:"drive-shares-dm-noreply@google.com" },
+  { id:"f3", label:"WeTransfer", pattern:"noreply@wetransfer.com" },
+  { id:"f4", label:"4-72", pattern:"correocertificadonotificaciones@4-72.com.co" },
+];
+const initIndiv = ["Antioquia","Bogotá D.C.","Atlántico","Cundinamarca","Bolívar","Boyacá","Tolima","Nariño","Huila","Caldas"];
+const initGroups = [
+  { id:"g1", name:"Eje Cafetero", deps:["Quindío","Risaralda"] },
+  { id:"g2", name:"Costa Norte", deps:["Córdoba","Sucre"] },
+  { id:"g3", name:"Península y Magdalena", deps:["Magdalena","La Guajira"] },
+  { id:"g4", name:"Llanos Orientales", deps:["Meta","Casanare"] },
+  { id:"g5", name:"Frontera Este", deps:["Arauca","Vichada"] },
+  { id:"g6", name:"Sur y Amazonía", deps:["Putumayo","Caquetá"] },
+  { id:"g7", name:"Suroccidente", deps:["Valle del Cauca","Cauca"] },
+  { id:"g8", name:"Santanderes", deps:["Santander","Norte de Santander"] },
+  { id:"g9", name:"Pacífico y Selva", deps:["Chocó","Guaviare"] },
+  { id:"g10", name:"Amazonía Profunda", deps:["Amazonas","Guainía","Vaupés"] },
+];
+
+const P = {
+  flow:  { bg:"#1E1E2E", text:"#fff", border:"#3C3489" },
+  regex: { bg:"#E6F1FB", text:"#0C447C", border:"#85B7EB", line:"#85B7EB" },
+  xor:   { bg:"#FEF6E4", text:"#6B4D0A", border:"#EFC87A", line:"#EFC87A" },
+  ia:    { bg:"#EEF6E4", text:"#2D5A0E", border:"#97C459", line:"#97C459" },
+  indiv: { bg:"#F0EDFE", text:"#3C3489", border:"#B5B0EC", line:"#AFA9EC" },
+  group: { bg:"#E4F5EE", text:"#085041", border:"#6DD4AB", line:"#5DCAA5" },
+  sub:   { bg:"#FFF4EB", text:"#7A3210", border:"#F0A87A", line:"#F0997B" },
+  merge: { bg:"#1E1E2E", text:"#fff", border:"#534AB7", line:"#AFA9EC" },
+  elim:  { bg:"#FCEBEB", text:"#791F1F", border:"#F09595", line:"#F09595" },
+};
+
+function Ed({ value, onChange, style, placeholder, mono }) {
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState(value);
+  const ref = useRef(null);
+  useEffect(() => { if (editing && ref.current) ref.current.focus(); }, [editing]);
+  useEffect(() => { setDraft(value); }, [value]);
+  if (editing) return (
+    <input ref={ref} value={draft}
+      onChange={e=>setDraft(e.target.value)}
+      onBlur={()=>{setEditing(false);onChange(draft);}}
+      onKeyDown={e=>{if(e.key==="Enter"){setEditing(false);onChange(draft);}if(e.key==="Escape"){setEditing(false);setDraft(value);}}}
+      onClick={e=>e.stopPropagation()} placeholder={placeholder}
+      style={{...style,background:"#fff",border:"2px solid #7F77DD",borderRadius:6,padding:"1px 5px",outline:"none",width:"100%",boxSizing:"border-box",fontFamily:mono?"monospace":"inherit",fontSize:"inherit",fontWeight:"inherit",color:"inherit"}}
+    />
+  );
+  return (
+    <span onClick={e=>{e.stopPropagation();setEditing(true);}} title="Clic para editar"
+      style={{...style,cursor:"text",borderBottom:"1px dashed rgba(0,0,0,0.12)",paddingBottom:1,display:"inline-block",minWidth:16}}>
+      {value||<span style={{opacity:0.3}}>{placeholder||"..."}</span>}
+    </span>
+  );
+}
+
+function Rm({onClick}){return <span onClick={e=>{e.stopPropagation();onClick();}} style={{cursor:"pointer",color:"#c44",fontSize:14,opacity:0.3,lineHeight:1,padding:"0 2px"}} title="Eliminar">&times;</span>;}
+
+function Add({onClick,label}){return(
+  <button onClick={e=>{e.stopPropagation();onClick();}} style={{background:"none",border:"1.5px dashed #ccc",borderRadius:14,padding:"2px 8px",fontSize:10,color:"#aaa",cursor:"pointer",display:"inline-flex",alignItems:"center",gap:2,marginTop:3,transition:"all 0.15s"}}
+    onMouseEnter={e=>{e.currentTarget.style.borderColor="#7F77DD";e.currentTarget.style.color="#7F77DD";}}
+    onMouseLeave={e=>{e.currentTarget.style.borderColor="#ccc";e.currentTarget.style.color="#aaa";}}>+ {label}</button>
+);}
+
+function FlowPill({ palette, label, sub, glow, style: s }) {
+  return (
+    <div style={{
+      background:palette.bg, border:"2px solid "+palette.border,
+      borderRadius:24, padding:"10px 20px", color:palette.text,
+      boxShadow:glow?"0 0 24px "+palette.border+"55":"0 1px 4px rgba(0,0,0,0.04)",
+      flexShrink:0, textAlign:"center", ...s,
+    }}>
+      <div style={{fontSize:13,fontWeight:700,letterSpacing:"-0.01em"}}>{label}</div>
+      {sub&&<div style={{fontSize:10,opacity:0.65,marginTop:1}}>{sub}</div>}
+    </div>
+  );
+}
+
+function HArr({color,w}){
+  color=color||"#B4B2A9"; w=w||36;
+  return(
+    <svg width={w} height="20" viewBox={"0 0 "+w+" 20"} style={{flexShrink:0,alignSelf:"center"}}>
+      <line x1="0" y1="10" x2={w-7} y2="10" stroke={color} strokeWidth="2" strokeLinecap="round"/>
+      <path d={"M"+(w-9)+" 5l8 5-8 5"} fill="none" stroke={color} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"/>
+    </svg>
+  );
+}
+
+function SplitBracket({h,dir,color}){
+  h=h||200; color=color||"#AFA9EC"; const w=32;
+  if(dir==="right") return(
+    <svg width={w} height={h} viewBox={"0 0 "+w+" "+h} style={{flexShrink:0}}>
+      <path d={"M0,"+h/2+" C"+w*0.6+","+h/2+" "+w*0.4+",4 "+w+",4"} fill="none" stroke={color} strokeWidth="2" opacity="0.45"/>
+      <path d={"M0,"+h/2+" C"+w*0.6+","+h/2+" "+w*0.4+","+(h-4)+" "+w+","+(h-4)} fill="none" stroke={color} strokeWidth="2" opacity="0.45"/>
+    </svg>
+  );
+  return(
+    <svg width={w} height={h} viewBox={"0 0 "+w+" "+h} style={{flexShrink:0}}>
+      <path d={"M0,4 C"+w*0.6+",4 "+w*0.4+","+h/2+" "+w+","+h/2} fill="none" stroke={color} strokeWidth="2" opacity="0.45"/>
+      <path d={"M0,"+(h-4)+" C"+w*0.6+","+(h-4)+" "+w*0.4+","+h/2+" "+w+","+h/2} fill="none" stroke={color} strokeWidth="2" opacity="0.45"/>
+    </svg>
+  );
+}
+
+function GroupBranch({ group, expanded, onToggle, onUpdName, onRmGroup, onUpdDep, onRmDep, onAddDep }) {
+  return (
+    <div style={{ display:"flex", alignItems:"flex-start", gap:0, margin:"3px 0" }}>
+      <div onClick={onToggle} style={{
+        background:P.group.bg, border:"2px solid "+(expanded?P.sub.border:P.group.border),
+        borderRadius:20, padding:"7px 14px", cursor:"pointer", minWidth:120,
+        transition:"all 0.2s", boxShadow:expanded?"0 0 14px "+P.sub.line+"44":"none",
+        display:"flex", alignItems:"center", gap:6, flexShrink:0,
+      }}>
+        <svg width="12" height="12" viewBox="0 0 12 12" fill="none" style={{transform:expanded?"rotate(90deg)":"rotate(0)",transition:"transform 0.2s",flexShrink:0}}>
+          <path d="M4 2l4 4-4 4" stroke={P.group.text} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"/>
+        </svg>
+        <div>
+          <Ed value={group.name} onChange={onUpdName} style={{fontSize:12,fontWeight:600,color:P.group.text}} />
+          <div style={{fontSize:9,color:P.group.text,opacity:0.5,marginTop:1}}>{group.deps.join(" · ")}</div>
+        </div>
+        <Rm onClick={onRmGroup}/>
+      </div>
+
+      {expanded && (
+        <div style={{ display:"flex", alignItems:"center", gap:0 }}>
+          <svg width="28" height={Math.max(group.deps.length*36,40)} viewBox={"0 0 28 "+Math.max(group.deps.length*36,40)} style={{flexShrink:0}}>
+            {group.deps.map(function(_,i){
+              var total=group.deps.length;
+              var svgH=Math.max(total*36,40);
+              var startY=svgH/2;
+              var endY= total===1 ? svgH/2 : 14 + i*((svgH-28)/(total-1));
+              return <path key={i} d={"M0,"+startY+" C14,"+startY+" 14,"+endY+" 28,"+endY} fill="none" stroke={P.sub.line} strokeWidth="1.5" opacity="0.5"/>;
+            })}
+          </svg>
+          <div style={{ display:"flex", flexDirection:"column", gap:4 }}>
+            <div style={{ fontSize:10, fontWeight:700, textTransform:"uppercase", color:P.sub.text, letterSpacing:"0.05em", marginBottom:2, opacity:0.7 }}>
+              Reclasificación
+            </div>
+            {group.deps.map(function(dep,i){return(
+              <div key={i} style={{
+                background:P.sub.bg, border:"1.5px solid "+P.sub.border, borderRadius:16,
+                padding:"5px 12px", display:"inline-flex", alignItems:"center", gap:6, fontSize:12,
+              }}>
+                <span style={{width:18,height:18,borderRadius:"50%",background:P.sub.line,color:"#fff",display:"inline-flex",alignItems:"center",justifyContent:"center",fontSize:9,fontWeight:700,flexShrink:0}}>{i+1}</span>
+                <Ed value={dep} onChange={function(v){onUpdDep(i,v);}} style={{fontWeight:600,color:P.sub.text,fontSize:12}} />
+                {group.deps.length>1 && <Rm onClick={function(){onRmDep(i);}}/>}
+              </div>
+            );})}
+            <Add onClick={onAddDep} label="Depto"/>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function App() {
+  const [filters, setFilters] = useState(initFilters);
+  const [individuales, setIndividuales] = useState(initIndiv);
+  const [groups, setGroups] = useState(initGroups);
+  const [expGroups, setExpGroups] = useState({});
+  const [showFilters, setShowFilters] = useState(false);
+  const [showXor, setShowXor] = useState(false);
+  const [showIndiv, setShowIndiv] = useState(true);
+  const [showGrouped, setShowGrouped] = useState(true);
+  const [mergeLabel, setMergeLabel] = useState("Gestión regional unificada");
+
+  var toggleG = function(id){ setExpGroups(function(p){ var n=Object.assign({},p); n[id]=!n[id]; return n; }); };
+
+  var addFilter=function(){setFilters(function(p){return p.concat({id:uid(),label:"Nuevo",pattern:"@dom.com"});});};
+  var rmFilter=function(id){setFilters(function(p){return p.filter(function(f){return f.id!==id;});});};
+  var updFilter=function(id,k,v){setFilters(function(p){return p.map(function(f){if(f.id===id){var n=Object.assign({},f);n[k]=v;return n;}return f;});});};
+
+  var addIndiv=function(){setIndividuales(function(p){return p.concat("Nuevo depto");});};
+  var rmIndiv=function(idx){setIndividuales(function(p){return p.filter(function(_,i){return i!==idx;});});};
+  var updIndiv=function(idx,v){setIndividuales(function(p){return p.map(function(x,i){return i===idx?v:x;});});};
+
+  var addGroup=function(){setGroups(function(p){return p.concat({id:uid(),name:"Nuevo grupo",deps:["Depto 1","Depto 2"]});});};
+  var rmGroup=function(id){setGroups(function(p){return p.filter(function(g){return g.id!==id;});});};
+  var updGroup=function(id,k,v){setGroups(function(p){return p.map(function(g){if(g.id===id){var n=Object.assign({},g);n[k]=v;return n;}return g;});});};
+  var addDep=function(id){setGroups(function(p){return p.map(function(g){return g.id===id?Object.assign({},g,{deps:g.deps.concat("Nuevo")}):g;});});};
+  var rmDep=function(id,idx){setGroups(function(p){return p.map(function(g){return g.id===id?Object.assign({},g,{deps:g.deps.filter(function(_,i){return i!==idx;})}):g;});});};
+  var updDep=function(id,idx,v){setGroups(function(p){return p.map(function(g){return g.id===id?Object.assign({},g,{deps:g.deps.map(function(d,i){return i===idx?v:d;})}):g;});});};
+
+  var indivH = Math.max(individuales.length * 32 + 40, 80);
+  var groupH = Math.max(groups.length * 44 + 40, 80);
+  var totalSplitH = indivH + groupH + 24;
+
+  return (
+    <div style={{fontFamily:"'DM Sans',-apple-system,sans-serif",background:"#FAFAF9",minHeight:"100vh"}}>
+
+      <div style={{padding:"16px 20px",borderBottom:"1px solid #eee",display:"flex",alignItems:"center",gap:10,background:"#fff"}}>
+        <div style={{width:32,height:32,borderRadius:"50%",background:"linear-gradient(135deg,#534AB7,#7F77DD)",display:"flex",alignItems:"center",justifyContent:"center",color:"#fff",fontSize:14,fontWeight:700}}>S</div>
+        <div>
+          <h1 style={{fontSize:16,fontWeight:700,margin:0,color:"#1a1a2e"}}>Flujo de clasificación de correos</h1>
+          <p style={{fontSize:11,color:"#999",margin:0}}>Flujo lineal → se abre en árbol → se reunifica. Edita todo con clic.</p>
+        </div>
+      </div>
+
+      <div style={{overflow:"auto",padding:"28px 20px 60px"}}>
+        <div style={{display:"flex",alignItems:"center",gap:0,minWidth:1100}}>
+
+          <FlowPill palette={P.flow} label="Recepción" sub="Correo entrante" glow={true}/>
+          <HArr color={P.regex.line}/>
+
+          <div style={{flexShrink:0}}>
+            <div onClick={function(){setShowFilters(!showFilters);}} style={{
+              background:P.regex.bg,border:"2px solid "+P.regex.border,borderRadius:24,padding:"10px 18px",cursor:"pointer",
+              boxShadow:showFilters?"0 0 16px "+P.regex.line+"33":"none",transition:"all 0.2s",
+            }}>
+              <div style={{display:"flex",alignItems:"center",gap:6}}>
+                <svg width="12" height="12" viewBox="0 0 12 12" fill="none" style={{transform:showFilters?"rotate(90deg)":"rotate(0)",transition:"transform 0.2s"}}>
+                  <path d="M4 2l4 4-4 4" stroke={P.regex.text} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"/></svg>
+                <div>
+                  <div style={{fontSize:13,fontWeight:700,color:P.regex.text}}>Filtro RegEx</div>
+                  <div style={{fontSize:10,color:P.regex.text,opacity:0.6}}>{filters.length} patrones</div>
+                </div>
+              </div>
+            </div>
+            {showFilters && (
+              <div style={{marginTop:6,paddingLeft:12,display:"flex",flexDirection:"column",gap:3}}>
+                {filters.map(function(f){return(
+                  <div key={f.id} style={{background:"#fff",border:"1px solid "+P.regex.border,borderRadius:12,padding:"5px 10px",display:"flex",alignItems:"center",gap:6,maxWidth:260}}>
+                    <div style={{flex:1,minWidth:0}}>
+                      <Ed value={f.label} onChange={function(v){updFilter(f.id,"label",v);}} style={{fontSize:11,fontWeight:600,color:P.regex.text}}/>
+                      <Ed value={f.pattern} onChange={function(v){updFilter(f.id,"pattern",v);}} style={{fontSize:9,color:P.regex.text,opacity:0.6,display:"block"}} mono={true}/>
+                    </div>
+                    <Rm onClick={function(){rmFilter(f.id);}}/>
+                  </div>
+                );})}
+                <Add onClick={addFilter} label="Filtro"/>
+              </div>
+            )}
+          </div>
+          <HArr color={P.xor.line}/>
+
+          <div style={{flexShrink:0}}>
+            <div onClick={function(){setShowXor(!showXor);}} style={{
+              background:P.xor.bg,border:"2px solid "+P.xor.border,borderRadius:24,padding:"10px 18px",cursor:"pointer",transition:"all 0.2s",
+            }}>
+              <div style={{display:"flex",alignItems:"center",gap:6}}>
+                <svg width="12" height="12" viewBox="0 0 12 12" fill="none" style={{transform:showXor?"rotate(90deg)":"rotate(0)",transition:"transform 0.2s"}}>
+                  <path d="M4 2l4 4-4 4" stroke={P.xor.text} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"/></svg>
+                <div style={{fontSize:13,fontWeight:700,color:P.xor.text}}>Lógica XOR</div>
+              </div>
+            </div>
+            {showXor && (
+              <div style={{marginTop:6,paddingLeft:8,display:"grid",gridTemplateColumns:"1fr 1fr",gap:3,maxWidth:200}}>
+                {[["1⊕0","→ IA","#eef6e4"],["0⊕1","→ IA","#eef6e4"],["1⊕1","→ Auto","#e8f4fc"],["0⊕0","→ Rev.","#fce8e8"]].map(function(item,i){return(
+                  <div key={i} style={{background:item[2],borderRadius:10,padding:"3px 8px",fontSize:10,textAlign:"center",fontWeight:500,color:"#555"}}>
+                    <span style={{fontFamily:"monospace",fontWeight:700}}>{item[0]}</span> {item[1]}
+                  </div>
+                );})}
+              </div>
+            )}
+          </div>
+          <HArr color={P.ia.line}/>
+
+          <FlowPill palette={P.ia} label="Appian AI Skill" sub="Clasificación IA" glow={true}/>
+          <HArr color={P.indiv.line} w={28}/>
+
+          <SplitBracket h={totalSplitH} dir="right" color={P.indiv.line}/>
+
+          <div style={{display:"flex",flexDirection:"column",gap:12,flexShrink:0}}>
+
+            <div>
+              <div onClick={function(){setShowIndiv(!showIndiv);}} style={{
+                background:P.indiv.bg,border:"2px solid "+P.indiv.border,borderRadius:20,padding:"8px 16px",cursor:"pointer",
+                display:"flex",alignItems:"center",gap:6,transition:"all 0.2s",marginBottom:showIndiv?6:0,
+              }}>
+                <svg width="12" height="12" viewBox="0 0 12 12" fill="none" style={{transform:showIndiv?"rotate(90deg)":"rotate(0)",transition:"transform 0.2s"}}>
+                  <path d="M4 2l4 4-4 4" stroke={P.indiv.text} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"/></svg>
+                <span style={{fontSize:13,fontWeight:700,color:P.indiv.text}}>Individuales</span>
+                <span style={{fontSize:10,color:P.indiv.text,opacity:0.5}}>({individuales.length})</span>
+              </div>
+              {showIndiv && (
+                <div style={{paddingLeft:16,display:"flex",flexWrap:"wrap",gap:4,maxWidth:420}}>
+                  {individuales.map(function(n,i){return(
+                    <div key={i} style={{background:P.indiv.bg,border:"1.5px solid "+P.indiv.border,borderRadius:14,padding:"4px 11px",fontSize:11,display:"inline-flex",alignItems:"center",gap:4}}>
+                      <Ed value={n} onChange={function(v){updIndiv(i,v);}} style={{fontWeight:600,color:P.indiv.text,fontSize:11}}/>
+                      <Rm onClick={function(){rmIndiv(i);}}/>
+                    </div>
+                  );})}
+                  <Add onClick={addIndiv} label="Depto"/>
+                </div>
+              )}
+            </div>
+
+            <div>
+              <div onClick={function(){setShowGrouped(!showGrouped);}} style={{
+                background:P.group.bg,border:"2px solid "+P.group.border,borderRadius:20,padding:"8px 16px",cursor:"pointer",
+                display:"flex",alignItems:"center",gap:6,transition:"all 0.2s",marginBottom:showGrouped?6:0,
+              }}>
+                <svg width="12" height="12" viewBox="0 0 12 12" fill="none" style={{transform:showGrouped?"rotate(90deg)":"rotate(0)",transition:"transform 0.2s"}}>
+                  <path d="M4 2l4 4-4 4" stroke={P.group.text} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"/></svg>
+                <span style={{fontSize:13,fontWeight:700,color:P.group.text}}>Agrupadas</span>
+                <span style={{fontSize:10,color:P.group.text,opacity:0.5}}>({groups.length})</span>
+                <span style={{fontSize:9,color:P.sub.text,background:P.sub.bg,padding:"1px 8px",borderRadius:10,marginLeft:4}}>+ reclasificación</span>
+              </div>
+              {showGrouped && (
+                <div style={{paddingLeft:8,display:"flex",flexDirection:"column",gap:2}}>
+                  {groups.map(function(g){return(
+                    <GroupBranch key={g.id} group={g} expanded={!!expGroups[g.id]}
+                      onToggle={function(){toggleG(g.id);}}
+                      onUpdName={function(v){updGroup(g.id,"name",v);}}
+                      onRmGroup={function(){rmGroup(g.id);}}
+                      onUpdDep={function(i,v){updDep(g.id,i,v);}}
+                      onRmDep={function(i){rmDep(g.id,i);}}
+                      onAddDep={function(){addDep(g.id);}}
+                    />
+                  );})}
+                  <Add onClick={addGroup} label="Grupo"/>
+                </div>
+              )}
+            </div>
+          </div>
+
+          <SplitBracket h={totalSplitH} dir="left" color={P.merge.line}/>
+          <HArr color={P.merge.line} w={28}/>
+
+          <div style={{
+            background:P.merge.bg,border:"2px solid "+P.merge.border,borderRadius:24,padding:"12px 22px",
+            boxShadow:"0 0 28px rgba(83,74,183,0.25)",flexShrink:0,textAlign:"center",
+          }}>
+            <Ed value={mergeLabel} onChange={function(v){setMergeLabel(v);}} style={{fontSize:13,fontWeight:700,color:"#fff",textAlign:"center"}}/>
+            <div style={{fontSize:10,color:"#fff",opacity:0.5,marginTop:2}}>Todas las categorías convergen</div>
+          </div>
+
+        </div>
+
+        <div style={{marginTop:16,display:"inline-flex",alignItems:"center",gap:6,background:P.elim.bg,border:"1px solid "+P.elim.border,borderRadius:14,padding:"5px 12px",fontSize:11,color:P.elim.text,opacity:0.6}}>
+          <span style={{fontSize:9,fontWeight:700,background:"#e24b4a",color:"#fff",padding:"1px 6px",borderRadius:8}}>ELIMINADA</span>
+          Atención ciudadana — sin subcategorías
+        </div>
+      </div>
+
+      <div style={{position:"sticky",bottom:0,background:"#fff",borderTop:"1px solid #eee",padding:"8px 20px",display:"flex",flexWrap:"wrap",gap:12,fontSize:10,color:"#aaa",zIndex:10}}>
+        {[[P.regex,"RegEx"],[P.xor,"XOR"],[P.ia,"IA"],[P.indiv,"Individual"],[P.group,"Agrupada"],[P.sub,"Reclasificación"],[P.merge,"Reunificación"]].map(function(item,i){return(
+          <span key={i} style={{display:"inline-flex",alignItems:"center",gap:3}}>
+            <span style={{width:8,height:8,borderRadius:"50%",background:item[0].bg,border:"2px solid "+item[0].border}}/>{item[1]}
+          </span>
+        );})}
+        <span style={{marginLeft:"auto"}}>▸ expandir · clic en texto = editar · + agregar · × eliminar</span>
+      </div>
+    </div>
+  );
+}
+
+ReactDOM.createRoot(document.getElementById('root')).render(<App/>);
+</script>
+</body>
+</html>
